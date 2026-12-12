@@ -18,24 +18,36 @@ font = pygame.font.SysFont("arial", 20)
 # Folder "gambar" harus berada di samping file main.py
 FOLDER_GAMBAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gambar")
 
+# ---------- Pengaturan tanaman (silakan diubah) ----------
+TAHAP_DETIK = 4   # tiap tahap tumbuh (bibit -> tunas -> bunga) memakan 4 detik
+JENIS_BUNGA = ["bunga_putih", "bunga_pink", "bunga_biru",
+               "bunga_kuning", "bunga_ungu", "bunga_oranye"]
 
-def muat_gambar(nama_file, ukuran=None):
+
+def muat_gambar(nama_file, ukuran=None, tinggi=None):
     """Muat gambar PNG. Kalau file tidak ada, kembalikan None (game tetap jalan)."""
     path = os.path.join(FOLDER_GAMBAR, nama_file)
     if not os.path.exists(path):
         return None
     img = pygame.image.load(path).convert_alpha()
-    if ukuran:
+    if tinggi:   # ubah ukuran dengan menjaga perbandingan lebar-tinggi
+        lebar_baru = int(img.get_width() * tinggi / img.get_height())
+        img = pygame.transform.smoothscale(img, (lebar_baru, tinggi))
+    elif ukuran:
         img = pygame.transform.smoothscale(img, ukuran)
     return img
 
 
-# ---------- Aset petak ----------
+# ---------- Aset ----------
 petak_ukuran = (UKURAN_PETAK, UKURAN_PETAK)
 img_rumput = muat_gambar("rumput.png", petak_ukuran)
 img_rumput_b = muat_gambar("rumput_b.png", petak_ukuran)
 img_rumput_bunga = muat_gambar("rumput_bunga.png", petak_ukuran)
 img_tanah = muat_gambar("tanah.png", petak_ukuran)
+
+img_bibit = muat_gambar("bibit.png", tinggi=24)
+img_tunas = muat_gambar("tunas.png", tinggi=40)
+img_bunga = {nama: muat_gambar(nama + ".png", tinggi=42) for nama in JENIS_BUNGA}
 
 
 def buat_tanah_cangkul():
@@ -54,14 +66,17 @@ def buat_tanah_cangkul():
 img_tanah_cangkul = buat_tanah_cangkul()
 
 # ---------- Peta ----------
-# "R" = rumput, "T" = tanah yang sudah dicangkul
+# "R" = rumput, "T" = tanah dicangkul, "P" = tanah yang sudah ditanami
 peta = [["R" for _ in range(KOLOM)] for _ in range(BARIS)]
 
-# Variasi rumput diacak SEKALI di awal (seed tetap, jadi hasilnya selalu sama).
-# Rumput berbunga dibuat jarang supaya tampilan tidak ramai.
 acak = random.Random(7)
 variasi = [[acak.choices(["a", "b", "bunga"], weights=[5, 4, 1])[0]
             for _ in range(KOLOM)] for _ in range(BARIS)]
+
+# ---------- Tanaman & hasil panen ----------
+# Kamus: (kolom, baris) -> {"waktu": waktu tanam, "jenis": jenis bunga}
+tanaman = {}
+panen = 0
 
 # ---------- Pemain ----------
 pemain_x = LEBAR / 2
@@ -69,13 +84,21 @@ pemain_y = TINGGI / 2
 KECEPATAN = 200
 arah = "bawah"
 
-# Arah hadap diubah menjadi pergeseran petak (kolom, baris)
 GESER = {"atas": (0, -1), "bawah": (0, 1), "kiri": (-1, 0), "kanan": (1, 0)}
-pesan = "Tekan E untuk mencangkul"
+pesan = "E: cangkul / tanam / panen"
+
+
+def tahap_tanaman(t):
+    """Tahap pertumbuhan: bibit -> tunas -> matang, berdasarkan umur tanaman."""
+    umur = (pygame.time.get_ticks() - t["waktu"]) / 1000
+    if umur < TAHAP_DETIK:
+        return "bibit"
+    if umur < 2 * TAHAP_DETIK:
+        return "tunas"
+    return "matang"
 
 
 def gambar_rumput(baris, kolom, x, y):
-    # pilih gambar rumput sesuai variasi yang sudah diacak di awal
     jenis = variasi[baris][kolom]
     if jenis == "bunga":
         gambar = img_rumput_bunga
@@ -95,10 +118,30 @@ def gambar_peta():
         for kolom in range(KOLOM):
             x = kolom * UKURAN_PETAK
             y = baris * UKURAN_PETAK
-            if peta[baris][kolom] == "T":
+            if peta[baris][kolom] in ("T", "P"):
                 layar.blit(img_tanah_cangkul, (x, y))
             else:
                 gambar_rumput(baris, kolom, x, y)
+
+
+def gambar_tanaman():
+    for (kolom, baris), t in tanaman.items():
+        tahap = tahap_tanaman(t)
+        if tahap == "bibit":
+            gambar = img_bibit
+        elif tahap == "tunas":
+            gambar = img_tunas
+        else:
+            gambar = img_bunga[t["jenis"]]
+
+        pusat_x = kolom * UKURAN_PETAK + UKURAN_PETAK // 2
+        dasar_y = baris * UKURAN_PETAK + UKURAN_PETAK - 4
+        if gambar:
+            layar.blit(gambar, (pusat_x - gambar.get_width() // 2, dasar_y - gambar.get_height()))
+        else:
+            # cadangan kalau gambar tidak ada: lingkaran hijau / merah muda
+            warna = (60, 160, 60) if tahap != "matang" else (240, 120, 160)
+            pygame.draw.circle(layar, warna, (pusat_x, dasar_y - 14), 10)
 
 
 def gambar_pemain(x, y):
@@ -116,12 +159,36 @@ def petak_target():
     kolom = int(pemain_x // UKURAN_PETAK)
     baris = int((pemain_y + 20) // UKURAN_PETAK)   # titik kaki pemain
     geser_k, geser_b = GESER[arah]
-    kolom += geser_k
-    baris += geser_b
-    # pastikan masih di dalam peta
-    kolom = max(0, min(KOLOM - 1, kolom))
-    baris = max(0, min(BARIS - 1, baris))
+    kolom = max(0, min(KOLOM - 1, kolom + geser_k))
+    baris = max(0, min(BARIS - 1, baris + geser_b))
     return kolom, baris
+
+
+def aksi():
+    """Tombol E: aksinya tergantung kondisi petak di depan pemain."""
+    global pesan, panen
+    kolom, baris = petak_target()
+    kondisi = peta[baris][kolom]
+
+    if kondisi == "R":                       # rumput -> cangkul
+        peta[baris][kolom] = "T"
+        pesan = "Tanah dicangkul!"
+    elif kondisi == "T":                     # tanah kosong -> tanam
+        peta[baris][kolom] = "P"
+        tanaman[(kolom, baris)] = {
+            "waktu": pygame.time.get_ticks(),
+            "jenis": random.choice(JENIS_BUNGA),
+        }
+        pesan = "Bibit ditanam!"
+    elif kondisi == "P":                     # sudah ditanami
+        t = tanaman[(kolom, baris)]
+        if tahap_tanaman(t) == "matang":     # matang -> panen
+            panen += 1
+            del tanaman[(kolom, baris)]
+            peta[baris][kolom] = "T"
+            pesan = "Panen bunga!"
+        else:
+            pesan = "Belum matang, tunggu dulu..."
 
 
 # ---------- Loop utama ----------
@@ -133,15 +200,8 @@ while berjalan:
     for kejadian in pygame.event.get():
         if kejadian.type == pygame.QUIT:
             berjalan = False
-
-        # Tombol E: cangkul petak di depan pemain
         if kejadian.type == pygame.KEYDOWN and kejadian.key == pygame.K_e:
-            kolom_t, baris_t = petak_target()
-            if peta[baris_t][kolom_t] == "R":
-                peta[baris_t][kolom_t] = "T"
-                pesan = "Tanah dicangkul!"
-            else:
-                pesan = "Petak ini sudah dicangkul"
+            aksi()
 
     tombol = pygame.key.get_pressed()
     dx = 0
@@ -170,17 +230,22 @@ while berjalan:
 
     # 3. Gambar
     gambar_peta()
+    gambar_tanaman()
 
-    # kotak putih menandai petak yang akan dicangkul
     kt, bt = petak_target()
     pygame.draw.rect(layar, (255, 255, 255),
                      (kt * UKURAN_PETAK, bt * UKURAN_PETAK, UKURAN_PETAK, UKURAN_PETAK), 3)
 
     gambar_pemain(pemain_x, pemain_y)
 
+    # HUD: pesan di kiri atas, jumlah panen di kanan atas
     teks = font.render(pesan, True, (255, 255, 255))
     pygame.draw.rect(layar, (0, 0, 0), (8, 8, teks.get_width() + 16, 30), border_radius=6)
     layar.blit(teks, (16, 12))
+
+    teks2 = font.render(f"Bunga: {panen}", True, (255, 255, 255))
+    pygame.draw.rect(layar, (0, 0, 0), (LEBAR - teks2.get_width() - 24, 8, teks2.get_width() + 16, 30), border_radius=6)
+    layar.blit(teks2, (LEBAR - teks2.get_width() - 16, 12))
 
     pygame.display.flip()
 
