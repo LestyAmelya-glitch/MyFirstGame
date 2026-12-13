@@ -18,10 +18,30 @@ font = pygame.font.SysFont("arial", 20)
 # Folder "gambar" harus berada di samping file main.py
 FOLDER_GAMBAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gambar")
 
-# ---------- Pengaturan tanaman (silakan diubah) ----------
-TAHAP_DETIK = 4   # tiap tahap tumbuh (bibit -> tunas -> bunga) memakan 4 detik
-JENIS_BUNGA = ["bunga_putih", "bunga_pink", "bunga_biru",
-               "bunga_kuning", "bunga_ungu", "bunga_oranye"]
+# ---------- Pengaturan game (silakan diubah) ----------
+# Data 10 jenis tanaman: nama -> (harga jual, lama tumbuh dalam detik)
+# Urutannya sama dengan tombol angka 1, 2, 3, ... 9, 0
+TANAMAN_DATA = {
+    "selada":   (3000, 8),
+    "wortel":   (4000, 10),
+    "kentang":  (5000, 16),
+    "kubis":    (6000, 12),
+    "tomat":    (6500, 12),
+    "cabai":    (7000, 14),
+    "stroberi": (8000, 14),
+    "terong":   (8500, 16),
+    "jagung":   (9000, 18),
+    "labu":     (12000, 20),
+}
+DAFTAR_TANAMAN = list(TANAMAN_DATA.keys())
+HARGA = {nama: data[0] for nama, data in TANAMAN_DATA.items()}
+LAMA_TUMBUH = {nama: data[1] for nama, data in TANAMAN_DATA.items()}
+TOMBOL_ANGKA = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5,
+                pygame.K_6, pygame.K_7, pygame.K_8, pygame.K_9, pygame.K_0]
+
+
+def rupiah(angka):
+    return "Rp" + f"{angka:,}".replace(",", ".")
 
 
 def muat_gambar(nama_file, ukuran=None, tinggi=None):
@@ -38,20 +58,35 @@ def muat_gambar(nama_file, ukuran=None, tinggi=None):
     return img
 
 
-# ---------- Aset ----------
+# ---------- Aset petak & tanaman ----------
 petak_ukuran = (UKURAN_PETAK, UKURAN_PETAK)
 img_rumput = muat_gambar("rumput.png", petak_ukuran)
 img_rumput_b = muat_gambar("rumput_b.png", petak_ukuran)
 img_rumput_bunga = muat_gambar("rumput_bunga.png", petak_ukuran)
 img_tanah = muat_gambar("tanah.png", petak_ukuran)
 
-img_bibit = muat_gambar("bibit.png", tinggi=24)
-img_tunas = muat_gambar("tunas.png", tinggi=40)
-img_bunga = {nama: muat_gambar(nama + ".png", tinggi=42) for nama in JENIS_BUNGA}
+# Tiap tanaman punya 5 gambar tahap (1, 2, 3, 4, panen) dan 1 gambar benih.
+# Semua diperkecil dengan skala yang sama supaya ukuran antar tahap tetap proporsional.
+SKALA_TANAMAN = 0.5
+
+
+def muat_skala(nama_file, skala):
+    img = muat_gambar(nama_file)
+    if img is None:
+        return None
+    ukuran = (max(1, int(img.get_width() * skala)), max(1, int(img.get_height() * skala)))
+    return pygame.transform.smoothscale(img, ukuran)
+
+
+img_tahap = {}   # nama -> [gambar tahap 1, 2, 3, 4, panen]
+img_benih = {}   # nama -> gambar kantong benih (untuk bar benih)
+for nama in DAFTAR_TANAMAN:
+    img_tahap[nama] = [muat_skala(f"{nama}_{t}.png", SKALA_TANAMAN)
+                       for t in ("1", "2", "3", "4", "panen")]
+    img_benih[nama] = muat_gambar(f"{nama}_benih.png", tinggi=32)
 
 
 def buat_tanah_cangkul():
-    """Tanah yang sudah dicangkul: tanah biasa dibuat lebih gelap + garis alur."""
     if img_tanah:
         gambar = img_tanah.copy()
         gambar.fill((205, 155, 115), special_flags=pygame.BLEND_RGB_MULT)
@@ -65,6 +100,21 @@ def buat_tanah_cangkul():
 
 img_tanah_cangkul = buat_tanah_cangkul()
 
+# ---------- Sprite pemain (shiba) ----------
+SKALA_PEMAIN = 0.5   # gambar pemain diperkecil jadi setengahnya (sekitar 54 piksel tinggi)
+img_pemain = {
+    "bawah": muat_skala("pemain_depan.png", SKALA_PEMAIN),
+    "atas": muat_skala("pemain_belakang.png", SKALA_PEMAIN),
+    "kanan": [muat_skala("pemain_kanan_1.png", SKALA_PEMAIN),
+              muat_skala("pemain_kanan_2.png", SKALA_PEMAIN)],
+    "kiri": [muat_skala("pemain_kiri_1.png", SKALA_PEMAIN),
+             muat_skala("pemain_kiri_2.png", SKALA_PEMAIN)],
+}
+img_pemain_diam = {
+    "kanan": muat_skala("pemain_kanan_diam.png", SKALA_PEMAIN),
+    "kiri": muat_skala("pemain_kiri_diam.png", SKALA_PEMAIN),
+}
+
 # ---------- Peta ----------
 # "R" = rumput, "T" = tanah dicangkul, "P" = tanah yang sudah ditanami
 peta = [["R" for _ in range(KOLOM)] for _ in range(BARIS)]
@@ -73,10 +123,61 @@ acak = random.Random(7)
 variasi = [[acak.choices(["a", "b", "bunga"], weights=[5, 4, 1])[0]
             for _ in range(KOLOM)] for _ in range(BARIS)]
 
-# ---------- Tanaman & hasil panen ----------
-# Kamus: (kolom, baris) -> {"waktu": waktu tanam, "jenis": jenis bunga}
-tanaman = {}
-panen = 0
+# ---------- Dekorasi & rintangan ----------
+objek = []        # semua benda dekorasi (rumah, pohon, pagar, kotak jual)
+rintangan = []    # kotak tabrakan (tapak) dari tiap benda
+
+
+def tambah_objek(nama_file, pusat_x, dasar_y, tinggi, tapak_lebar=None, tapak_tinggi=14):
+    """Tambah dekorasi. (pusat_x, dasar_y) = titik tengah-bawah benda.
+    'tapak' = kotak di dasar benda yang tidak bisa ditembus pemain."""
+    img = muat_gambar(nama_file, tinggi=tinggi)
+    if img is None:   # cadangan kalau gambar tidak ada
+        img = pygame.Surface((int(tinggi * 0.8), tinggi))
+        img.fill((140, 100, 60))
+    lebar = img.get_width()
+    if tapak_lebar is None:
+        tapak_lebar = lebar
+    tapak = pygame.Rect(pusat_x - tapak_lebar // 2, dasar_y - tapak_tinggi, tapak_lebar, tapak_tinggi)
+    objek.append({"img": img, "pos": (pusat_x - lebar // 2, dasar_y - tinggi), "dasar": dasar_y})
+    rintangan.append(tapak)
+    return tapak
+
+
+def petak_dari_rect(rect):
+    """Daftar petak (kolom, baris) yang tertutup oleh sebuah kotak."""
+    hasil = set()
+    for kolom in range(rect.left // UKURAN_PETAK, (rect.right - 1) // UKURAN_PETAK + 1):
+        for baris in range(rect.top // UKURAN_PETAK, (rect.bottom - 1) // UKURAN_PETAK + 1):
+            hasil.add((kolom, baris))
+    return hasil
+
+
+# Bangunan
+tambah_objek("lumbung.png", 110, 200, 150, tapak_tinggi=60)
+tambah_objek("rumah.png", 650, 205, 150, tapak_tinggi=60)
+# Kotak jual (kotak surat): berdiri di dekat rumah
+tapak_kotak = tambah_objek("kotak_surat.png", 520, 205, 56, tapak_lebar=26)
+petak_kotak = petak_dari_rect(tapak_kotak)
+# Pohon
+tambah_objek("pohon_2.png", 300, 190, 120, tapak_lebar=26)
+tambah_objek("pohon_1.png", 55, 540, 130, tapak_lebar=26)
+tambah_objek("pohon_sakura.png", 715, 545, 130, tapak_lebar=26)
+tambah_objek("pohon_pinus.png", 650, 420, 120, tapak_lebar=24)
+# Pagar kecil di sisi kiri kotak jual
+for pusat in (380, 468):
+    tambah_objek("pagar_1.png", pusat, 250, 36, tapak_tinggi=10)
+
+objek.sort(key=lambda o: o["dasar"])   # urutkan dari yang paling atas
+petak_terblokir = set()
+for r in rintangan:
+    petak_terblokir |= petak_dari_rect(r)
+
+# ---------- Tanaman, panen, uang ----------
+tanaman = {}      # (kolom, baris) -> {"waktu": ..., "jenis": ...}
+panen = {}        # jenis bunga -> jumlah yang sudah dipanen
+uang = 0
+benih_dipilih = 0     # indeks tanaman yang sedang dipilih (0 = selada)
 
 # ---------- Pemain ----------
 pemain_x = LEBAR / 2
@@ -85,17 +186,26 @@ KECEPATAN = 200
 arah = "bawah"
 
 GESER = {"atas": (0, -1), "bawah": (0, 1), "kiri": (-1, 0), "kanan": (1, 0)}
-pesan = "E: cangkul / tanam / panen"
+pesan = "Angka 1-0: pilih benih. E: cangkul / tanam / panen"
+
+
+def kotak_kaki(x, y):
+    """Kotak kecil di kaki pemain, dipakai untuk mengecek tabrakan."""
+    return pygame.Rect(int(x) - 11, int(y) + 14, 22, 12)
+
+
+def menabrak(x, y):
+    kaki = kotak_kaki(x, y)
+    return any(kaki.colliderect(r) for r in rintangan)
 
 
 def tahap_tanaman(t):
-    """Tahap pertumbuhan: bibit -> tunas -> matang, berdasarkan umur tanaman."""
+    """Mengembalikan 0, 1, 2, 3 (sedang tumbuh) atau 4 (matang, siap panen)."""
     umur = (pygame.time.get_ticks() - t["waktu"]) / 1000
-    if umur < TAHAP_DETIK:
-        return "bibit"
-    if umur < 2 * TAHAP_DETIK:
-        return "tunas"
-    return "matang"
+    lama = LAMA_TUMBUH[t["jenis"]]
+    if umur >= lama:
+        return 4
+    return int(umur / lama * 4)    # bagi masa tumbuh menjadi 4 tahap sama panjang
 
 
 def gambar_rumput(baris, kolom, x, y):
@@ -127,24 +237,17 @@ def gambar_peta():
 def gambar_tanaman():
     for (kolom, baris), t in tanaman.items():
         tahap = tahap_tanaman(t)
-        if tahap == "bibit":
-            gambar = img_bibit
-        elif tahap == "tunas":
-            gambar = img_tunas
-        else:
-            gambar = img_bunga[t["jenis"]]
-
+        gambar = img_tahap[t["jenis"]][tahap]
         pusat_x = kolom * UKURAN_PETAK + UKURAN_PETAK // 2
-        dasar_y = baris * UKURAN_PETAK + UKURAN_PETAK - 4
+        dasar_y = baris * UKURAN_PETAK + UKURAN_PETAK - 2
         if gambar:
             layar.blit(gambar, (pusat_x - gambar.get_width() // 2, dasar_y - gambar.get_height()))
         else:
-            # cadangan kalau gambar tidak ada: lingkaran hijau / merah muda
-            warna = (60, 160, 60) if tahap != "matang" else (240, 120, 160)
+            warna = (60, 160, 60) if tahap < 4 else (240, 120, 160)
             pygame.draw.circle(layar, warna, (pusat_x, dasar_y - 14), 10)
 
 
-def gambar_pemain(x, y):
+def gambar_pemain_kotak(x, y):
     x = int(x)
     y = int(y)
     pygame.draw.rect(layar, (60, 90, 200), (x - 12, y - 4, 24, 22))
@@ -154,41 +257,108 @@ def gambar_pemain(x, y):
     pygame.draw.rect(layar, (50, 50, 50), (x + 2, y + 18, 8, 6))
 
 
+def gambar_pemain(x, y, bergerak):
+    """Gambar shiba sesuai arah hadap. Saat berjalan, gambarnya berganti-ganti (animasi)."""
+    frame = (pygame.time.get_ticks() // 150) % 2    # berganti 0/1 tiap 0,15 detik
+
+    if arah in ("kiri", "kanan"):
+        if bergerak:
+            gambar = img_pemain[arah][frame]
+        else:
+            gambar = img_pemain_diam[arah]
+    else:
+        gambar = img_pemain[arah]
+        if gambar and bergerak and frame == 1:
+            gambar = pygame.transform.flip(gambar, True, False)   # balik kiri-kanan = efek melangkah
+
+    if gambar is None:                  # cadangan kalau gambar tidak ada
+        gambar_pemain_kotak(x, y)
+        return
+    # kaki shiba diletakkan di titik kaki pemain (y + 24)
+    layar.blit(gambar, (int(x) - gambar.get_width() // 2, int(y) + 24 - gambar.get_height()))
+
+
 def petak_target():
-    """Petak yang ada di depan pemain (sesuai arah hadap)."""
     kolom = int(pemain_x // UKURAN_PETAK)
-    baris = int((pemain_y + 20) // UKURAN_PETAK)   # titik kaki pemain
+    baris = int((pemain_y + 20) // UKURAN_PETAK)
     geser_k, geser_b = GESER[arah]
     kolom = max(0, min(KOLOM - 1, kolom + geser_k))
     baris = max(0, min(BARIS - 1, baris + geser_b))
     return kolom, baris
 
 
-def aksi():
-    """Tombol E: aksinya tergantung kondisi petak di depan pemain."""
-    global pesan, panen
-    kolom, baris = petak_target()
-    kondisi = peta[baris][kolom]
+def jual_semua():
+    """Jual semua bunga yang sudah dipanen."""
+    global uang, pesan
+    jumlah = sum(panen.values())
+    if jumlah == 0:
+        pesan = "Belum ada hasil panen untuk dijual"
+        return
+    total = sum(HARGA[jenis] * n for jenis, n in panen.items())
+    uang += total
+    panen.clear()
+    pesan = f"Terjual {jumlah} hasil panen! +{rupiah(total)}"
 
-    if kondisi == "R":                       # rumput -> cangkul
+
+def aksi():
+    """Tombol E: aksinya tergantung petak di depan pemain."""
+    global pesan
+    kolom, baris = petak_target()
+
+    if (kolom, baris) in petak_kotak:        # menghadap kotak jual
+        jual_semua()
+        return
+    if (kolom, baris) in petak_terblokir:    # ada pohon / bangunan / pagar
+        pesan = "Tidak bisa di sini"
+        return
+
+    kondisi = peta[baris][kolom]
+    if kondisi == "R":
         peta[baris][kolom] = "T"
         pesan = "Tanah dicangkul!"
-    elif kondisi == "T":                     # tanah kosong -> tanam
+    elif kondisi == "T":
         peta[baris][kolom] = "P"
         tanaman[(kolom, baris)] = {
             "waktu": pygame.time.get_ticks(),
-            "jenis": random.choice(JENIS_BUNGA),
+            "jenis": DAFTAR_TANAMAN[benih_dipilih],
         }
-        pesan = "Bibit ditanam!"
-    elif kondisi == "P":                     # sudah ditanami
+        pesan = f"Menanam {DAFTAR_TANAMAN[benih_dipilih]}!"
+    elif kondisi == "P":
         t = tanaman[(kolom, baris)]
-        if tahap_tanaman(t) == "matang":     # matang -> panen
-            panen += 1
+        if tahap_tanaman(t) == 4:
+            panen[t["jenis"]] = panen.get(t["jenis"], 0) + 1
             del tanaman[(kolom, baris)]
             peta[baris][kolom] = "T"
-            pesan = "Panen bunga!"
+            pesan = f"Panen {t['jenis']}!"
         else:
             pesan = "Belum matang, tunggu dulu..."
+
+
+def gambar_bar_benih():
+    """Bar 10 slot benih di bagian bawah layar. Slot terpilih diberi bingkai putih."""
+    ukuran_slot = 44
+    awal_x = (LEBAR - ukuran_slot * 10) // 2
+    y = TINGGI - ukuran_slot - 6
+    pygame.draw.rect(layar, (0, 0, 0), (awal_x - 6, y - 6, ukuran_slot * 10 + 12, ukuran_slot + 12), border_radius=8)
+    for i, nama in enumerate(DAFTAR_TANAMAN):
+        x = awal_x + i * ukuran_slot
+        pygame.draw.rect(layar, (70, 55, 40), (x + 2, y + 2, ukuran_slot - 4, ukuran_slot - 4), border_radius=4)
+        gambar = img_benih[nama]
+        if gambar:
+            layar.blit(gambar, (x + (ukuran_slot - gambar.get_width()) // 2,
+                                y + (ukuran_slot - gambar.get_height()) // 2))
+        nomor = font.render(str((i + 1) % 10), True, (255, 255, 255))
+        layar.blit(nomor, (x + 4, y + 2))
+        if i == benih_dipilih:
+            pygame.draw.rect(layar, (255, 255, 255), (x + 1, y + 1, ukuran_slot - 2, ukuran_slot - 2), 3, border_radius=4)
+
+
+def kotak_hud(teks, x, y, rata_kanan=False):
+    gambar = font.render(teks, True, (255, 255, 255))
+    if rata_kanan:
+        x = x - gambar.get_width() - 16
+    pygame.draw.rect(layar, (0, 0, 0), (x, y, gambar.get_width() + 16, 30), border_radius=6)
+    layar.blit(gambar, (x + 8, y + 4))
 
 
 # ---------- Loop utama ----------
@@ -202,6 +372,11 @@ while berjalan:
             berjalan = False
         if kejadian.type == pygame.KEYDOWN and kejadian.key == pygame.K_e:
             aksi()
+        # tombol angka 1-9 dan 0: pilih benih
+        if kejadian.type == pygame.KEYDOWN and kejadian.key in TOMBOL_ANGKA:
+            benih_dipilih = TOMBOL_ANGKA.index(kejadian.key)
+            nama_t = DAFTAR_TANAMAN[benih_dipilih]
+            pesan = f"Benih: {nama_t} ({rupiah(HARGA[nama_t])}, {LAMA_TUMBUH[nama_t]} dtk)"
 
     tombol = pygame.key.get_pressed()
     dx = 0
@@ -219,14 +394,18 @@ while berjalan:
         dy += 1
         arah = "bawah"
 
-    # 2. Update
+    # 2. Update: gerak per sumbu, batalkan kalau menabrak rintangan
     if dx != 0 and dy != 0:
         dx *= 0.7071
         dy *= 0.7071
-    pemain_x += dx * KECEPATAN * dt
-    pemain_y += dy * KECEPATAN * dt
-    pemain_x = max(15, min(LEBAR - 15, pemain_x))
-    pemain_y = max(25, min(TINGGI - 30, pemain_y))
+
+    x_baru = max(15, min(LEBAR - 15, pemain_x + dx * KECEPATAN * dt))
+    if not menabrak(x_baru, pemain_y):
+        pemain_x = x_baru
+
+    y_baru = max(25, min(TINGGI - 30, pemain_y + dy * KECEPATAN * dt))
+    if not menabrak(pemain_x, y_baru):
+        pemain_y = y_baru
 
     # 3. Gambar
     gambar_peta()
@@ -236,16 +415,20 @@ while berjalan:
     pygame.draw.rect(layar, (255, 255, 255),
                      (kt * UKURAN_PETAK, bt * UKURAN_PETAK, UKURAN_PETAK, UKURAN_PETAK), 3)
 
-    gambar_pemain(pemain_x, pemain_y)
+    # urutan gambar: benda di belakang pemain -> pemain -> benda di depan pemain
+    dasar_pemain = pemain_y + 24
+    for o in objek:
+        if o["dasar"] <= dasar_pemain:
+            layar.blit(o["img"], o["pos"])
+    gambar_pemain(pemain_x, pemain_y, dx != 0 or dy != 0)
+    for o in objek:
+        if o["dasar"] > dasar_pemain:
+            layar.blit(o["img"], o["pos"])
 
-    # HUD: pesan di kiri atas, jumlah panen di kanan atas
-    teks = font.render(pesan, True, (255, 255, 255))
-    pygame.draw.rect(layar, (0, 0, 0), (8, 8, teks.get_width() + 16, 30), border_radius=6)
-    layar.blit(teks, (16, 12))
-
-    teks2 = font.render(f"Bunga: {panen}", True, (255, 255, 255))
-    pygame.draw.rect(layar, (0, 0, 0), (LEBAR - teks2.get_width() - 24, 8, teks2.get_width() + 16, 30), border_radius=6)
-    layar.blit(teks2, (LEBAR - teks2.get_width() - 16, 12))
+    # HUD
+    kotak_hud(pesan, 8, 8)
+    kotak_hud(f"Panen: {sum(panen.values())}   Uang: {rupiah(uang)}", LEBAR - 8, 8, rata_kanan=True)
+    gambar_bar_benih()
 
     pygame.display.flip()
 
