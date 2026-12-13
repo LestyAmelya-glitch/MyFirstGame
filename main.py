@@ -66,8 +66,9 @@ img_rumput_bunga = muat_gambar("rumput_bunga.png", petak_ukuran)
 img_tanah = muat_gambar("tanah.png", petak_ukuran)
 
 # Tiap tanaman punya 5 gambar tahap (1, 2, 3, 4, panen) dan 1 gambar benih.
-# Semua diperkecil dengan skala yang sama supaya ukuran antar tahap tetap proporsional.
-SKALA_TANAMAN = 0.5
+# Ukuran tanaman dibatasi: lebarnya tidak boleh melebihi satu petak tanah.
+SKALA_TANAMAN = 0.5                        # skala paling besar yang diizinkan
+MAKS_LEBAR_TANAMAN = UKURAN_PETAK - 4      # 44 piksel (petak 48 dikurangi sedikit ruang)
 
 
 def muat_skala(nama_file, skala):
@@ -78,23 +79,63 @@ def muat_skala(nama_file, skala):
     return pygame.transform.smoothscale(img, ukuran)
 
 
+def muat_gambar_tanaman(nama_file):
+    """Muat gambar tanaman. Wortel 1 buah memakai file 'wortel_satu_*'; kalau tidak ada, pakai file lama."""
+    img = muat_gambar(nama_file + ".png")
+    if img is None and "_satu" in nama_file:
+        img = muat_gambar(nama_file.replace("_satu", "") + ".png")
+    return img
+
+
+def muat_tahap_tanaman(nama):
+    """Muat 5 gambar tahap satu tanaman, semuanya dengan skala SAMA (menurut gambar terlebar)."""
+    nama_file = [f"{nama}_{t}" for t in ("1", "2", "3", "4", "panen")]
+    if nama == "wortel":                      # wortel panen hanya 1 buah
+        nama_file[3] = "wortel_satu_4"
+        nama_file[4] = "wortel_satu_panen"
+    mentah = [muat_gambar_tanaman(n) for n in nama_file]
+    lebar_maks = max((g.get_width() for g in mentah if g), default=0)
+    if lebar_maks == 0:
+        return mentah
+    skala = min(SKALA_TANAMAN, MAKS_LEBAR_TANAMAN / lebar_maks)
+    hasil = []
+    for g in mentah:
+        if g is None:
+            hasil.append(None)
+        else:
+            ukuran = (max(1, int(g.get_width() * skala)), max(1, int(g.get_height() * skala)))
+            hasil.append(pygame.transform.smoothscale(g, ukuran))
+    return hasil
+
+
 img_tahap = {}   # nama -> [gambar tahap 1, 2, 3, 4, panen]
 img_benih = {}   # nama -> gambar kantong benih (untuk bar benih)
 for nama in DAFTAR_TANAMAN:
-    img_tahap[nama] = [muat_skala(f"{nama}_{t}.png", SKALA_TANAMAN)
-                       for t in ("1", "2", "3", "4", "panen")]
+    img_tahap[nama] = muat_tahap_tanaman(nama)
     img_benih[nama] = muat_gambar(f"{nama}_benih.png", tinggi=32)
 
 
+# Warna tanah dicangkul disamakan dengan warna gundukan tanah di gambar tanaman
+WARNA_TANAH = (155, 103, 91)
+WARNA_TANAH_GELAP = (138, 90, 80)
+WARNA_TANAH_TERANG = (170, 118, 104)
+WARNA_ALUR = (122, 78, 70)
+WARNA_TEPI = (112, 72, 70)
+
+
 def buat_tanah_cangkul():
-    if img_tanah:
-        gambar = img_tanah.copy()
-        gambar.fill((205, 155, 115), special_flags=pygame.BLEND_RGB_MULT)
-    else:
-        gambar = pygame.Surface(petak_ukuran)
-        gambar.fill((120, 85, 55))
+    """Petak tanah cangkul: warna dasar = warna gundukan tanaman, plus bintik dan garis alur."""
+    gambar = pygame.Surface(petak_ukuran)
+    gambar.fill(WARNA_TANAH)
+    bintik = random.Random(3)    # seed tetap, jadi bintiknya selalu sama
+    for _ in range(45):
+        bx = bintik.randrange(0, UKURAN_PETAK - 3, 3)
+        by = bintik.randrange(0, UKURAN_PETAK - 3, 3)
+        warna = WARNA_TANAH_GELAP if bintik.random() < 0.5 else WARNA_TANAH_TERANG
+        pygame.draw.rect(gambar, warna, (bx, by, 3, 3))
     for y in (10, 22, 34, 44):
-        pygame.draw.line(gambar, (95, 62, 40), (4, y), (UKURAN_PETAK - 5, y), 3)
+        pygame.draw.line(gambar, WARNA_ALUR, (4, y), (UKURAN_PETAK - 5, y), 3)
+    pygame.draw.rect(gambar, WARNA_TEPI, (0, 0, UKURAN_PETAK, UKURAN_PETAK), 1)
     return gambar
 
 
