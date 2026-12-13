@@ -11,16 +11,14 @@ LEBAR = KOLOM * UKURAN_PETAK
 TINGGI = BARIS * UKURAN_PETAK
 
 layar = pygame.display.set_mode((LEBAR, TINGGI))
-pygame.display.set_caption("Stardew Lite")
+pygame.display.set_caption("shio's garden")
 jam = pygame.time.Clock()
 font = pygame.font.SysFont("arial", 20)
 
-# Folder "gambar" harus berada di samping file main.py
+
 FOLDER_GAMBAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gambar")
 
-# ---------- Pengaturan game (silakan diubah) ----------
-# Data 10 jenis tanaman: nama -> (harga jual, lama tumbuh dalam detik)
-# Urutannya sama dengan tombol angka 1, 2, 3, ... 9, 0
+
 TANAMAN_DATA = {
     "selada":   (3000, 8),
     "wortel":   (4000, 10),
@@ -80,7 +78,7 @@ def muat_skala(nama_file, skala):
 
 
 def muat_gambar_tanaman(nama_file):
-    """Muat gambar tanaman. Wortel 1 buah memakai file 'wortel_satu_*'; kalau tidak ada, pakai file lama."""
+
     img = muat_gambar(nama_file + ".png")
     if img is None and "_satu" in nama_file:
         img = muat_gambar(nama_file.replace("_satu", "") + ".png")
@@ -88,9 +86,9 @@ def muat_gambar_tanaman(nama_file):
 
 
 def muat_tahap_tanaman(nama):
-    """Muat 5 gambar tahap satu tanaman, semuanya dengan skala SAMA (menurut gambar terlebar)."""
+
     nama_file = [f"{nama}_{t}" for t in ("1", "2", "3", "4", "panen")]
-    if nama == "wortel":                      # wortel panen hanya 1 buah
+    if nama == "wortel":                     
         nama_file[3] = "wortel_satu_4"
         nama_file[4] = "wortel_satu_panen"
     mentah = [muat_gambar_tanaman(n) for n in nama_file]
@@ -108,14 +106,14 @@ def muat_tahap_tanaman(nama):
     return hasil
 
 
-img_tahap = {}   # nama -> [gambar tahap 1, 2, 3, 4, panen]
-img_benih = {}   # nama -> gambar kantong benih (untuk bar benih)
+img_tahap = {}  
+img_benih = {}   
 for nama in DAFTAR_TANAMAN:
     img_tahap[nama] = muat_tahap_tanaman(nama)
     img_benih[nama] = muat_gambar(f"{nama}_benih.png", tinggi=32)
 
 
-# Warna tanah dicangkul disamakan dengan warna gundukan tanah di gambar tanaman
+# Warna tanah dicangkul 
 WARNA_TANAH = (155, 103, 91)
 WARNA_TANAH_GELAP = (138, 90, 80)
 WARNA_TANAH_TERANG = (170, 118, 104)
@@ -124,10 +122,10 @@ WARNA_TEPI = (112, 72, 70)
 
 
 def buat_tanah_cangkul():
-    """Petak tanah cangkul: warna dasar = warna gundukan tanaman, plus bintik dan garis alur."""
+
     gambar = pygame.Surface(petak_ukuran)
     gambar.fill(WARNA_TANAH)
-    bintik = random.Random(3)    # seed tetap, jadi bintiknya selalu sama
+    bintik = random.Random(3)    
     for _ in range(45):
         bx = bintik.randrange(0, UKURAN_PETAK - 3, 3)
         by = bintik.randrange(0, UKURAN_PETAK - 3, 3)
@@ -141,8 +139,8 @@ def buat_tanah_cangkul():
 
 img_tanah_cangkul = buat_tanah_cangkul()
 
-# ---------- Sprite pemain (shiba) ----------
-SKALA_PEMAIN = 0.5   # gambar pemain diperkecil jadi setengahnya (sekitar 54 piksel tinggi)
+# ---------- Sprite pemain ----------
+SKALA_PEMAIN = 0.5   
 img_pemain = {
     "bawah": muat_skala("pemain_depan.png", SKALA_PEMAIN),
     "atas": muat_skala("pemain_belakang.png", SKALA_PEMAIN),
@@ -157,23 +155,21 @@ img_pemain_diam = {
 }
 
 # ---------- Peta ----------
-# "R" = rumput, "T" = tanah dicangkul, "P" = tanah yang sudah ditanami
 peta = [["R" for _ in range(KOLOM)] for _ in range(BARIS)]
 
 acak = random.Random(7)
 variasi = [[acak.choices(["a", "b", "bunga"], weights=[5, 4, 1])[0]
             for _ in range(KOLOM)] for _ in range(BARIS)]
 
-# ---------- Dekorasi & rintangan ----------
-objek = []        # semua benda dekorasi (rumah, pohon, pagar, kotak jual)
-rintangan = []    # kotak tabrakan (tapak) dari tiap benda
+objek = []       
+rintangan = []    
 
 
 def tambah_objek(nama_file, pusat_x, dasar_y, tinggi, tapak_lebar=None, tapak_tinggi=14):
     """Tambah dekorasi. (pusat_x, dasar_y) = titik tengah-bawah benda.
     'tapak' = kotak di dasar benda yang tidak bisa ditembus pemain."""
     img = muat_gambar(nama_file, tinggi=tinggi)
-    if img is None:   # cadangan kalau gambar tidak ada
+    if img is None:  
         img = pygame.Surface((int(tinggi * 0.8), tinggi))
         img.fill((140, 100, 60))
     lebar = img.get_width()
@@ -209,16 +205,16 @@ tambah_objek("pohon_pinus.png", 650, 420, 120, tapak_lebar=24)
 for pusat in (380, 468):
     tambah_objek("pagar_1.png", pusat, 250, 36, tapak_tinggi=10)
 
-objek.sort(key=lambda o: o["dasar"])   # urutkan dari yang paling atas
+objek.sort(key=lambda o: o["dasar"])   
 petak_terblokir = set()
 for r in rintangan:
     petak_terblokir |= petak_dari_rect(r)
 
 # ---------- Tanaman, panen, uang ----------
-tanaman = {}      # (kolom, baris) -> {"waktu": ..., "jenis": ...}
-panen = {}        # jenis bunga -> jumlah yang sudah dipanen
+tanaman = {}      
+panen = {}        
 uang = 0
-benih_dipilih = 0     # indeks tanaman yang sedang dipilih (0 = selada)
+benih_dipilih = 0     
 
 # ---------- Pemain ----------
 pemain_x = LEBAR / 2
@@ -227,7 +223,7 @@ KECEPATAN = 200
 arah = "bawah"
 
 GESER = {"atas": (0, -1), "bawah": (0, 1), "kiri": (-1, 0), "kanan": (1, 0)}
-pesan = "Angka 1-0: pilih benih. E: cangkul / tanam / panen"
+pesan = "Angka 1-0: pilih benih. E: aksi. M: musik"
 
 
 def kotak_kaki(x, y):
@@ -246,7 +242,7 @@ def tahap_tanaman(t):
     lama = LAMA_TUMBUH[t["jenis"]]
     if umur >= lama:
         return 4
-    return int(umur / lama * 4)    # bagi masa tumbuh menjadi 4 tahap sama panjang
+    return int(umur / lama * 4)    
 
 
 def gambar_rumput(baris, kolom, x, y):
@@ -402,6 +398,59 @@ def kotak_hud(teks, x, y, rata_kanan=False):
     layar.blit(gambar, (x + 8, y + 4))
 
 
+# ---------- Musik latar (backsound) ----------
+VOLUME_MUSIK = 0.5                         # 0.0 (hening) sampai 1.0 (paling keras)
+EKSTENSI_AUDIO = (".mp3", ".ogg", ".wav")
+musik_ada = False                          # True kalau musik berhasil dimuat
+musik_jalan = False                        # True kalau musik sedang diputar (bukan dimatikan)
+
+
+def cari_file_musik():
+    """Cari file musik di folder 'musik', lalu di folder game (sebelah main.py)."""
+    folder_game = os.path.dirname(os.path.abspath(__file__))
+    for folder in (os.path.join(folder_game, "musik"), folder_game):
+        if os.path.isdir(folder):
+            for nama_file in sorted(os.listdir(folder)):
+                if nama_file.lower().endswith(EKSTENSI_AUDIO):
+                    return os.path.join(folder, nama_file)
+    return None
+
+
+def mulai_musik():
+    global musik_ada, musik_jalan
+    path = cari_file_musik()
+    if path is None:
+        print("Musik tidak ditemukan. Taruh file .mp3/.ogg/.wav di folder 'musik'.")
+        return
+    try:
+        pygame.mixer.music.load(path)
+        pygame.mixer.music.set_volume(VOLUME_MUSIK)
+        pygame.mixer.music.play(-1)        # -1 = diulang terus tanpa henti
+        musik_ada = True
+        musik_jalan = True
+        print("Memutar musik:", os.path.basename(path))
+    except pygame.error as galat:           # perangkat audio / format bermasalah
+        print("Musik gagal diputar:", galat)
+
+
+def ganti_musik():
+    """Tombol M: matikan / nyalakan musik."""
+    global musik_jalan, pesan
+    if not musik_ada:
+        pesan = "Musik belum ada (taruh file di folder 'musik')"
+        return
+    if musik_jalan:
+        pygame.mixer.music.pause()
+        musik_jalan = False
+        pesan = "Musik dimatikan (tekan M untuk menyalakan)"
+    else:
+        pygame.mixer.music.unpause()
+        musik_jalan = True
+        pesan = "Musik dinyalakan"
+
+
+mulai_musik()
+
 # ---------- Loop utama ----------
 berjalan = True
 while berjalan:
@@ -413,6 +462,8 @@ while berjalan:
             berjalan = False
         if kejadian.type == pygame.KEYDOWN and kejadian.key == pygame.K_e:
             aksi()
+        if kejadian.type == pygame.KEYDOWN and kejadian.key == pygame.K_m:
+            ganti_musik()
         # tombol angka 1-9 dan 0: pilih benih
         if kejadian.type == pygame.KEYDOWN and kejadian.key in TOMBOL_ANGKA:
             benih_dipilih = TOMBOL_ANGKA.index(kejadian.key)
